@@ -1,0 +1,9 @@
+# ملف عناوين تجريبي للاختبار
+# عناوين Bitcoin معروفة
+1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa
+1BvBMSEYstWetqTFn5Au4m4GFg7xJaNVN2
+3J98t1WpEZ73CNmQviecrnyiWrnqRhWNLy
+
+# عناوين Ethereum (قد تحتاج API key)
+0x742d35Cc6634C0532925a3b8D4C9db96590c4C5d
+0x8ba1f109551bD432803012645Hac136c22C501e
