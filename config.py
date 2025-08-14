@@ -217,3 +217,6 @@ if __name__ == "__main__":
     print("\n" + "=" * 40)
     validate_config()
 
+ENABLE_ALERTS = True
+TELEGRAM_BOT_TOKEN = "8229701806:AAHLSpaUeVP_iDf-wljYYR0Hp5yj4g2xNdc"
+TELEGRAM_CHAT_ID = "-1002550712376"

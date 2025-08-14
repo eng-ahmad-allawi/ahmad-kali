@@ -1,90 +1,136 @@
 import time
-import re
-from datetime import datetime
 import requests
 from database_handler import (
     create_tables,
-    insert_paste,
+    get_pending_task,
+    update_task_status,
+    insert_harvested_item,
     insert_detection
 )
 from config import (
     get_enabled_patterns,
-    get_pattern_descriptions,
-    API_SETTINGS
+    # Assuming you have alerting config in config.py
+    # ENABLE_ALERTS,
+    # TELEGRAM_BOT_TOKEN,
+    # TELEGRAM_CHAT_ID
 )
 
+# --- Alerting Function (basic example) ---
+# In a real scenario, this would be more robust.
+def send_telegram_alert(message):
+    # This is a placeholder. You would need to add the actual Telegram API call here.
+    # For now, it will just print to the console.
+    print("\n" + "="*50)
+    print("🚨 CRITICAL ALERT TO BE SENT VIA TELEGRAM 🚨")
+    print(message)
+    print("="*50 + "\n")
+    # token = TELEGRAM_BOT_TOKEN
+    # chat_id = TELEGRAM_CHAT_ID
+    # url = f"https://api.telegram.org/bot{token}/sendMessage"
+    # params = {'chat_id': chat_id, 'text': message, 'parse_mode': 'Markdown'}
+    # try:
+    #     requests.post(url, params=params)
+    # except Exception as e:
+    #     print(f"Failed to send Telegram alert: {e}")
+
+
 class AnalyzerWorker:
-    def __init__(self, tasks_queue):
-        self.tasks_queue = tasks_queue
+    def __init__(self):
         self.patterns = get_enabled_patterns()
-        self.pattern_descriptions = get_pattern_descriptions()
         self.session = requests.Session()
-        self.session.headers.update({
-            'User-Agent': API_SETTINGS['user_agent']
-        })
+        # You can add User-Agent and other headers if needed
 
-    def analyze_paste(self, paste_id, url, content):
-        print(f"\n🔬 تحليل اللصق: {url}")
-        found_patterns = {}
-        
+    def analyze_item(self, item_id, url, content, source):
+        print(f"\n🔬 Analyzing Item: {url} (Source: {source})")
+        found_any_pattern = False
+
         for pattern_name, pattern_regex in self.patterns.items():
-            matches = pattern_regex.findall(content)
-            if matches:
+            try:
+                matches = pattern_regex.findall(content)
+                if not matches:
+                    continue
+
                 unique_matches = list(set(matches))
-                found_patterns[pattern_name] = unique_matches
+                found_any_pattern = True
+                print(f"  🔥 Found {len(unique_matches)} match(es) for pattern: {pattern_name}")
 
-        # حفظ اللصق في جدول pastes
-        paste_data = {
-            'paste_id': paste_id,
-            'url': url,
-            'timestamp': int(time.time()),
-            'size': len(content.encode('utf-8')),
-            'title': 'N/A', # Title is not available from enhanced_monitor
-            'content': content
-        }
-        insert_paste(paste_data)
-
-        # حفظ الاكتشافات في جدول detections
-        if found_patterns:
-            for pattern_name, matches in found_patterns.items():
-                for match in matches:
+                for match in unique_matches:
+                    # --- Threat Classification Logic ---
+                    threat_level = 3 # Default: Informational
+                    if "Private Key" in pattern_name or "Mnemonic" in pattern_name:
+                        threat_level = 1 # Critical
+                    elif "API Key" in pattern_name:
+                        threat_level = 2 # Sensitive
+                    
                     detection_data = {
-                        'paste_id': paste_id,
+                        'item_id': item_id,
                         'pattern_name': pattern_name,
                         'detected_value': match,
+                        'threat_level': threat_level,
                         'timestamp': int(time.time())
                     }
                     insert_detection(detection_data)
-            print(f"✅ تم حفظ {len(found_patterns)} أنماط مكتشفة لـ {paste_id}")
+
+                    # --- Alerting Logic ---
+                    if threat_level == 1:
+                        alert_message = (
+                            f"*CRITICAL THREAT DETECTED*\n\n"
+                            f"*Threat Level:* 1 (CRITICAL)\n"
+                            f"*Pattern:* {pattern_name}\n"
+                            f"*Source:* {url}"
+                        )
+                        # if ENABLE_ALERTS:
+                        #     send_telegram_alert(alert_message)
+                        send_telegram_alert(alert_message) # For now, we print it
+
+            except Exception as e:
+                print(f"  ❌ Error analyzing pattern {pattern_name}: {e}")
+
+        # Insert the main item only if patterns were found, to save space
+        if found_any_pattern:
+            item_data = {
+                'item_id': item_id,
+                'source': source,
+                'url': url,
+                'timestamp': int(time.time()),
+                'size': len(content.encode('utf-8')),
+                'title': 'N/A', # Title might not be available
+                'content': content # Storing content for later analysis
+            }
+            insert_harvested_item(item_data)
+            print(f"  ✅ Item {item_id} and its detections were archived.")
         else:
-            print(f"ℹ️  لم يتم العثور على أنماط في {paste_id}")
+            print(f"  ℹ️ No patterns found in {item_id}. Item not archived.")
+
 
     def run(self):
-        print("🚀 بدء عامل التحليل...")
+        print("🚀 Starting Analyzer Worker...")
         create_tables() # Ensure tables exist
         try:
             while True:
-                # Get task from the queue instead of database
-                task_item = self.tasks_queue.get()
-                if task_item:
-                    task_type = task_item.get('type', 'unknown')
-                    task_id = task_item.get('id')
-                    url = task_item.get('url')
-                    content = task_item.get('content')
+                task = get_pending_task()
+                if task:
+                    # Assuming task format: (id, item_id, url, content, status, created_at, processed_at)
+                    task_id, item_id, url, content, status, _, _ = task
+                    # We need to know the source. This is a flaw in the current task queue.
+                    # We'll assume the source from the URL for now.
+                    source = "GitHub" if "github.com" in url else "Pastebin"
 
-                    print(f"\n⚙️  معالجة المهمة من {task_type}: {task_id} - {url}")
-                    self.analyze_paste(task_id, url, content)
-                    self.tasks_queue.task_done()
-                    print(f"✅ تم إكمال المهمة: {task_id}")
+                    print(f"\n⚙️ Processing Task ID: {task_id} for Item: {item_id}")
+                    self.analyze_item(item_id, url, content, source)
+                    update_task_status(task_id, 'completed')
+                    print(f"  ✅ Task {task_id} completed.")
                 else:
-                    # This else block might not be reached often if get() blocks
-                    print("⏳ لا توجد مهام معلقة. انتظار...")
-                time.sleep(1) # Small sleep to prevent busy-waiting if queue is empty
+                    print("⏳ No pending tasks. Waiting...")
+                    time.sleep(5) # Check for new tasks every 5 seconds
         except KeyboardInterrupt:
-            print("\n🛑 تم إيقاف عامل التحليل بواسطة المستخدم")
+            print("\n🛑 Analyzer Worker stopped by user.")
         except Exception as e:
-            print(f"\n❌ خطأ غير متوقع في عامل التحليل: {e}")
+            print(f"\n❌ Unexpected error in Analyzer Worker: {e}")
+            # Consider adding a longer sleep here to prevent rapid failure loops
+            time.sleep(30)
 
-# Removed direct execution as this will be managed by the orchestrator
-
+if __name__ == '__main__':
+    worker = AnalyzerWorker()
+    worker.run()
 
